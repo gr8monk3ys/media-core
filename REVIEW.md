@@ -9,7 +9,7 @@ Report a finding as Important only when it is one of these:
 - A bug that changes what a user or caller gets: wrong output, a crash, lost or corrupted data.
 - A security problem: a secret in code or logs, missing validation or auth at a trust boundary, injection.
 - Behaviour that changed with no test covering it, or a test weakened, skipped or deleted to get green.
-- A change that breaks this repo's check (`uv run ruff check . && uv run mypy && uv run pytest`, the three steps of `.github/workflows/ci.yml`) or a rule in `CLAUDE.md`.
+- A change that breaks this repo's check (`./scripts/verify`) or a rule in `CLAUDE.md`.
 
 Everything else is a nit.
 
