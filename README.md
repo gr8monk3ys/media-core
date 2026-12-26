@@ -1,16 +1,13 @@
 # media-core
 
-The part several catalogue tools have to agree on: how a release name is
-normalised, where the shared files live, and the envelope those files are
-written in.
+A small Python package that several catalogue tools share. It defines how a
+release name is normalised, where the shared files live, and the envelope those
+files are written in.
 
-Tools that sync a music, film or book collection end up talking to each other
-through one JSON file each in a shared directory. They have nothing else in
-common — different APIs, different databases, different credentials — so the
-tempting "one big pipeline" is the wrong shape. What they do share is a
-handshake, and a handshake only works if every side implements it identically.
-
-This package is that handshake and nothing else. Zero runtime dependencies,
+Tools that sync a music, film or book collection each write one JSON file to a
+shared directory. They use different APIs, databases and credentials, so they
+stay separate programs, and this package holds the file format and naming rules
+they have to implement identically. Zero runtime dependencies,
 pure functions, no network, no account, no data.
 
 ```bash
