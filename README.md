@@ -1,134 +1,111 @@
 # media-core
 
-A small Python package that several catalogue tools share. It defines how a
-release name is normalised, where the shared files live, and the envelope those
-files are written in.
+Decides when two catalogues mean the same release, and defines the file they
+hand each other. Python, standard library only.
 
-Tools that sync a music, film or book collection each write one JSON file to a
-shared directory. They use different APIs, databases and credentials, so they
-stay separate programs, and this package holds the file format and naming rules
-they have to implement identically. Zero runtime dependencies,
-pure functions, no network, no account, no data.
+```python
+>>> from media_core.names import key
+>>> key("The Beatles", "Revolver (Super Deluxe)")
+('beatles', 'revolver')
+>>> key("Beatles", "Revolver")
+('beatles', 'revolver')
+>>> key("Radiohead", "OK Computer - Remastered 2011")
+('radiohead', 'ok computer')
+>>> key("The The", "The The")
+('the', 'the the')
+```
+
+A streaming service and a collection database share no identifier: no ISRC in the
+export, no MBID, no release id. That leaves the name, and the two ways to be
+wrong do not cost the same. A false match writes to a real account or hides a
+record from a queue forever. A missed match shows something twice. So the rules
+strip edition noise and little else.
 
 ```bash
-pip install "media-core @ git+https://github.com/gr8monk3ys/media-core@v0.1.0"
+pip install "media-core @ git+https://github.com/gr8monk3ys/media-core@v0.1.1"
 ```
 
-## `media_core.names` — deciding two catalogues mean one release
+Python 3.11 or newer. No network, no account, no data.
 
-There is no shared identifier between a streaming service and a collection
-database: no ISRC in the export, no MBID, no release id. Matching is by name,
-which is fuzzy, and the two mistakes cost very differently. A **false** match
-writes to a real account or hides a record from a queue forever. A **missed**
-match only shows something twice. So the rules strip only noise that is
-provably not part of a title.
+## What is in it
+
+It exists because five tools that sync music, film and book collections stay
+separate programs but have to agree on names and files. Two of them, for Spotify
+and Discogs, import it today.
+
+**`media_core.names`** decides identity.
+
+| Function | `In Utero (Deluxe Edition)` becomes | For |
+|---|---|---|
+| `normalise` | `in utero` | comparing |
+| `strip_edition` | `In Utero` | a search query, where spelling matters |
+| `fold` | `in utero deluxe edition` | asking whether a title was already plain: `fold(t) == normalise(t)` |
+
+`strip_article` drops a leading article, and `key` applies it to the artist only.
+Catalogues disagree about "The Beatles", but an article can be the whole title.
+
+**`media_core.paths`** says where the shared files live.
+
+| Function | Variable | Default |
+|---|---|---|
+| `music_dir()` | `MUSIC_DIR` | `~/.music` |
+| `movies_dir()` | `MOVIES_DIR` | `~/.movies` |
+| `books_dir()` | `BOOKS_DIR` | `~/.books` |
+
+Read on every call, never at import. An empty value counts as unset, because
+`export MUSIC_DIR=` is a shell accident and would otherwise write the collection
+into whatever directory the tool started in.
+
+**`media_core.export`** writes the envelope and refuses the wrong one.
 
 ```python
-from media_core.names import fold, key, normalise, strip_article, strip_edition
-
-normalise("In Utero (Deluxe Edition)")     # 'in utero'
-normalise("OK Computer - Remastered 2011") # 'ok computer'
-strip_article("The Beatles")               # 'beatles'
-strip_edition("In Utero (Deluxe Edition)") # 'In Utero'  — for a search query
-key("The Beatles", "Revolver")             # ('beatles', 'revolver')
-fold("In Utero (Deluxe Edition)")          # 'in utero deluxe edition'
+>>> from media_core.export import build_export, read_export, write_export
+>>> doc = build_export("discogs/1", "2026-12-30", collection=[{"title": "Revolver"}])
+>>> path = write_export(doc, "/tmp/music/discogs.json")
+>>> read_export(path, "discogs/1")["collection"]
+[{'title': 'Revolver'}]
+>>> read_export(path, "discogs/2")
+Traceback (most recent call last):
+  ...
+media_core.export.ExportError: /tmp/music/discogs.json declares schema 'discogs/1'; this build reads 'discogs/2'.
 ```
 
-`fold` is `normalise` without the edition-stripping, and it is public for one
-reason: asking whether a title *carried* edition noise means computing both
-halves and comparing them.
+The reader is a different program than the writer, and "no rows" is the one
+answer it must never reach by accident. Writes are atomic: a sibling file, then a
+rename.
 
-```python
-fold(title) == normalise(title)   # True when the title was already plain
-```
+## The corpus is the specification
 
-A caller that could not reach `fold` had to keep its own copy of these regexes
-beside that question, which is exactly the duplication this package exists to
-end — with the added problem that the two halves then sat on opposite sides of
-a package boundary with nothing holding them together.
+[`tests/fixtures/name_normalisation_corpus.json`](tests/fixtures/name_normalisation_corpus.json)
+holds 41 names with their exact expected output. It is the definition of correct
+here. Three repos once carried identical copies of these functions, kept in step
+only by the same corpus pasted into each test suite. The copies are gone and the
+corpus stayed.
 
-`key` drops the artist's article but keeps the title's, because catalogues
-disagree about "The Beatles" vs "Beatles" while an article can be the whole
-title — The The released *The The*.
+Changing a case changes what matching means everywhere downstream. Treat the file
+as an interface.
 
-### The corpus is the specification
+## What it gets wrong
 
-`tests/fixtures/name_normalisation_corpus.json` holds 41 cases with their exact
-expected output, and it is the definition of correct here, not an example of it.
-It got that status the hard way: three repos each carried a byte-identical copy
-of these functions, kept in step only by the same corpus file duplicated into
-each test suite, so that a change landing in one repo turned the other two red.
-Those copies are gone, the corpus is not. It still says the behaviour did not
-change when the code moved.
+- Accents are kept, so `Ágætis byrjun` and `Agaetis Byrjun` do not match.
+- Any trailing bracket goes, so a record marked `(Live)` matches the studio one.
+- A name made only of punctuation becomes empty. `!!!` and `( )` cannot be told
+  apart.
 
-Changing a case changes what matching means everywhere downstream. Treat the
-file as an interface.
+<details>
+<summary>The envelope in detail</summary>
 
-## `media_core.paths` — where the shared files live
+The fields are `schema`, `generated_at`, an optional `username`, your sections in
+the order you pass them, and an optional `coverage` last. `generated_at` is a
+string you supply, so building an export is a pure function and a test needs no
+clock. The rows are yours to build.
 
-```python
-from media_core.paths import books_dir, movies_dir, music_dir
+The schema string is opaque. Every tool so far spells it `name/N`, but that is
+their convention. `read_export` compares it and never parses it.
 
-music_dir()   # $MUSIC_DIR,  default ~/.music
-movies_dir()  # $MOVIES_DIR, default ~/.movies
-books_dir()   # $BOOKS_DIR,  default ~/.books
-```
-
-The variables are deliberately unprefixed. Each tool has a settings prefix the
-others know nothing about, so an unprefixed name is the only one they can all
-honour. Resolution happens per call, never at import, so pointing `HOME` or the
-variable elsewhere in a test works. An empty or whitespace-only value counts as
-unset, because `export MUSIC_DIR=` is a shell accident and resolving it to the
-current directory would silently write the collection into whatever directory
-the tool happened to start in.
-
-## `media_core.export` — the versioned envelope
-
-```python
-from media_core.export import build_export, read_export, write_export
-
-doc = build_export(
-    "discogs/1",
-    generated_at,                    # a string the caller supplies
-    username="…",
-    collection=[...], wantlist=[...],  # sections, in the order you pass them
-)
-write_export(doc, music_dir() / "discogs.json")
-
-# in the consuming tool, a process and a repo away:
-data = read_export(music_dir() / "discogs.json", "discogs/1")
-```
-
-The envelope is `schema`, `generated_at`, an optional `username`, your sections
-in order, and an optional `coverage` last.
-
-The schema string is **opaque** to this package. Every tool so far spells it
-`name/N`, but that is their convention, not a rule here: a rule invented in this
-package would reject a tool's own spelling at the moment it tried to adopt it.
-`read_export` compares the string it is given; it never parses it.
-
-`schema` is the whole compatibility contract, which is why `read_export`
-**asserts** it instead of trusting it. The consumer is a different program than
-the writer, and "no rows" is the one answer it must never reach by accident — a
-document it was not written to read has to fail loudly rather than parse into
-nothing.
-
-Building the rows is not this package's business; that needs a database, an API
-cache and an account. `build_export` takes rows already built, which is what
-lets it be pure and lets a tool assert its own document's shape in a test
-without a network or a clock.
-
-Writes are atomic. A plain write truncates first, so an interruption lands in
-exactly the window a reader is walking through; this writes a sibling file and
-renames it, and `os.replace` is atomic on POSIX and Windows.
-
-### Why cosmetics are arguments
-
-Five tools wrote this envelope independently and agreed on everything that
-matters. They did not agree on indentation, `ensure_ascii`, or a trailing
-newline, and each of those splits them at least two against two. Rather than
-impose one, each is a keyword argument whose default is what the majority
-already wrote:
+The five tools wrote this envelope independently and agreed on everything except
+indentation, `ensure_ascii` and a trailing newline. Each of those is a keyword
+argument whose default is what the majority already wrote:
 
 | | `indent` | `ensure_ascii` | trailing newline |
 |---|---|---|---|
@@ -137,7 +114,9 @@ already wrote:
 | spotify | `None` | `True` | no |
 
 A tool passing its own values keeps its file byte-identical, so adopting this
-package shows up as a diff in the code and no diff at all in the output.
+package is a diff in the code and none in the output.
+
+</details>
 
 ## Development
 
@@ -148,4 +127,6 @@ uv run ruff check .
 uv run mypy
 ```
 
-MIT.
+## Licence
+
+[MIT](LICENSE). Made by [Lorenzo Scaturchio](https://lscaturchio.xyz).
